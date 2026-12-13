@@ -1,6 +1,7 @@
 import React from 'react'
 import {Button} from "@/components/ui/button";
 import Link from "next/link";
+import {redirect} from "next/navigation";
 import Image from "next/image";
 import InterviewCard from "@/components/InterviewCard";
 import {getCurrentUser} from "@/lib/actions/auth.action";
@@ -9,15 +10,15 @@ import {getInterviewsByUserId, getLatestInterviews} from "@/lib/actions/general.
 const Page = async() => {
 
     const user = await getCurrentUser();
-    //parallel operation using promise.all
+    if (!user) redirect("/sign-in");
     const [userInterviews, latestInterviews] = await Promise.all([
-        await getInterviewsByUserId(user?.id),
-        await getLatestInterviews({userId : user?.id!})
+        getInterviewsByUserId(user.id),
+        getLatestInterviews({userId: user.id}),
     ]);
 
 
-    const hasPastInterviews = userInterviews?.length > 0;
-    const hasUpcomingInterviews = latestInterviews?.length > 0;
+    const hasPastInterviews = userInterviews.length > 0;
+    const hasUpcomingInterviews = latestInterviews.length > 0;
 
     return (
         <>
@@ -42,7 +43,7 @@ const Page = async() => {
                     {
                        hasPastInterviews ? (
                            userInterviews?.map((interview)=>(
-                             <InterviewCard {...interview} key={interview.id}  />
+                             <InterviewCard {...interview} viewerId={user.id} key={interview.id} />
                            ))
                        ):(<p>You haven&apos;t taken any interview</p>)
                     }
@@ -56,7 +57,7 @@ const Page = async() => {
                 <div className="interviews-section">
                     {   hasUpcomingInterviews ? (
                         latestInterviews?.map((interview)=>(
-                            <InterviewCard {...interview} key={interview.id}/>
+                            <InterviewCard {...interview} viewerId={user.id} key={interview.id} />
                         ))
                     ):(
                         <p>There are no interview available</p>

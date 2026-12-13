@@ -13,7 +13,8 @@ const Page = async ({params}: RouteParams) => {
     const interview = await getInterviewById(id);
     const user = await getCurrentUser();
 
-    if(!interview) redirect("/");
+    if (!user) redirect("/sign-in");
+    if (!interview) redirect("/");
 
     return (
         <>
@@ -31,8 +32,8 @@ const Page = async ({params}: RouteParams) => {
             </div>
 
             <Agent
-                userName={user?.name || ""}
-                userId={user?.id}
+                userName={user.name}
+                userId={user.id}
                 interviewId={id}
                 type="interview"
                 questions={interview.questions}/>

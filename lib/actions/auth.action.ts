@@ -29,10 +29,10 @@ export async function signUp(params:SignUpParams){
         }
 
 
-    }catch(e :any){
+    }catch(e){
         console.error("Error creating user", e);
 
-        if(e.code === "auth/email-already-exists"){
+        if (e instanceof Error && "code" in e && e.code === "auth/email-already-exists") {
             return{
                 success : false,
                 message : "The Email is already in use"
@@ -81,6 +81,7 @@ export async function signIn(params:SignInParams){
         }
 
         await setSessionCookie(idToken);
+        return {success: true};
     }
     catch(e){
         console.log(e);

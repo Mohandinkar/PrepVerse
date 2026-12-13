@@ -3,9 +3,10 @@
 import {db} from "@/firebase/admin";
 import {generateObject} from "ai";
 import {google} from "@ai-sdk/google";
-import {feedbackSchema} from "@/constants";
+import {feedbackSchema, geminiInterviewModel} from "@/constants";
+import {getCurrentUser} from "@/lib/actions/auth.action";
 
-export async function getInterviewsByUserId(userId:string):Promise<Interview[] | null>{
+export async function getInterviewsByUserId(userId:string):Promise<Interview[]>{
     const interviews = await db
         .collection('interviews')
         .where('userId', '==', userId)
@@ -19,7 +20,7 @@ export async function getInterviewsByUserId(userId:string):Promise<Interview[] |
         })) as Interview[];
 }
 
-export async function getLatestInterviews(params: GetLatestInterviewsParams):Promise<Interview[] | null>{
+export async function getLatestInterviews(params: GetLatestInterviewsParams):Promise<Interview[]>{
     const {userId, limit=20} = params;
 
     const interviews = await db
@@ -44,13 +45,22 @@ export async function getInterviewById(id:string):Promise<Interview | null>{
         .doc(id)
         .get()
 
-    return interview.data() as Interview | null ;
+    return interview.exists ? {id: interview.id, ...interview.data()} as Interview : null;
 }
 
 export async function createFeedback(params : CreateFeedbackParams){
-    const {interviewId, userId, transcript} = params;
+    const {interviewId, transcript} = params;
+    const user = await getCurrentUser();
+    if (!user || !interviewId || !transcript.some(({role}) => role === "user")) {
+        return {success: false, message: "A completed interview is required to generate feedback."};
+    }
+    if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+        return {success: false, message: "Feedback needs a Gemini API key on the server."};
+    }
 
     try {
+        const interview = await getInterviewById(interviewId);
+        if (!interview) return {success: false, message: "This interview is no longer available."};
 
         const formattedTranscript =
             transcript.map((sentence:{role:string; content:string; })=>
@@ -60,7 +70,7 @@ export async function createFeedback(params : CreateFeedbackParams){
 
             const {object :{totalScore, categoryScores, strengths, finalAssessment, areasForImprovement}} =
                 await generateObject({
-                model: google('gemini-2.0-flash-001',{
+                model: google(geminiInterviewModel,{
                     structuredOutputs:false,
                 }),
                 schema : feedbackSchema,
@@ -82,7 +92,7 @@ export async function createFeedback(params : CreateFeedbackParams){
         const feedback = await db.collection('feedback')
             .add({
                 interviewId,
-                userId,
+                userId: user.id,
                 totalScore,
                 categoryScores,
                 strengths,
@@ -108,17 +118,15 @@ export async function createFeedback(params : CreateFeedbackParams){
 export async function getFeedbackByInterviewId(params: GetFeedbackByInterviewIdParams):
     Promise<Feedback | null>{
     const {interviewId, userId} = params;
+    const feedback = await db.collection('feedback')
+        .where('interviewId', '==', interviewId)
+        .where('userId', '==', userId)
+        .get();
 
-    const feedback = await db
-        .collection('feedback')
-        .where('interviewId', "==", interviewId)
-        .orderBy('createdAt', 'desc')
-        .limit(1)
-        .get()
-
-    if(feedback.empty) return null;
-
-    const feedbackDoc = feedback.docs[0];
+    const feedbackDoc = feedback.docs.reduce<(typeof feedback.docs)[number] | undefined>((latest, current) => {
+        return !latest || current.get('createdAt') > latest.get('createdAt') ? current : latest;
+    }, undefined);
+    if (!feedbackDoc) return null;
 
     return{
         id:feedbackDoc.id,

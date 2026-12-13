@@ -1,9 +1,10 @@
 "use client"
 
-import React, {useEffect, useState} from 'react'
+import React, {useEffect, useRef, useState} from 'react'
 import Image from "next/image";
 import {cn} from "@/lib/utils";
 import {useRouter} from "next/navigation";
+import {toast} from "sonner";
 import {vapi} from "@/lib/vapi.sdk";
 import {interviewer} from "@/constants";
 import {createFeedback} from "@/lib/actions/general.action";
@@ -27,13 +28,27 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
     const [isSpeaking, setIsSpeaking] = useState(false);
     const [callStatus, setCallStatus] = useState<CallStatus>(CallStatus.INACTIVE);
     const [messages, setMessages] = useState<savedMessage[]>([]);
+    const [saveFailed, setSaveFailed] = useState(false);
+    const callId = useRef<string>(null);
+    const connected = useRef(false);
+    const failureStage = useRef<string>(null);
+    const saving = useRef(false);
 
     useEffect(()=>{
-        const onCallStart =  ()=> setCallStatus(CallStatus.ACTIVE);
-        const callEnd = ()=> setCallStatus(CallStatus.FINISHED);
+        const onCallStart = () => {
+            connected.current = true;
+            setCallStatus(CallStatus.ACTIVE);
+        };
+        const callEnd = () => {
+            setIsSpeaking(false);
+            if (connected.current) {
+                connected.current = false;
+                setCallStatus(CallStatus.FINISHED);
+            }
+        };
 
         const onMessage = (message : Message)=>{
-            if(message.type === 'transcript' && message.transcriptType === 'final'){
+            if (message.type === 'transcript' && message.transcriptType === 'final' && message.transcript?.trim()) {
                 const newMessage = {role:message.role, content:message.transcript}
 
                 setMessages((prev)=>[...prev, newMessage]);
@@ -44,8 +59,12 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
         const onSpeechEnd = ()=> setIsSpeaking(false);
 
         const onError = (error : Error)=> console.log('Error',error);
+        const onCallStartFailed = ({stage}: {stage: string}) => {
+            failureStage.current = stage;
+        };
 
         vapi.on('call-start', onCallStart);
+        vapi.on('call-start-failed', onCallStartFailed);
         vapi.on('call-end', callEnd);
         vapi.on('message', onMessage);
         vapi.on('speech-start', onSpeechStart);
@@ -54,6 +73,7 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
 
         return ()=>{
             vapi.off('call-start', onCallStart);
+            vapi.off('call-start-failed', onCallStartFailed);
             vapi.off('call-end', callEnd);
             vapi.off('message', onMessage);
             vapi.off('speech-start', onSpeechStart);
@@ -62,76 +82,101 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
         }
     }, [])
 
-    const handleGenerateFeedback =
-        async(messages:savedMessage[])=>{
-            console.log("generate feedback here")
-
-            const {success, feedbackId: id} = await createFeedback({
-                interviewId: interviewId!,
-                userId:userId!,
-                transcript : messages
-            })
-
-            if(success && id){
-                router.push(`/interview/${interviewId}/feedback`)
-            }
-            else{
-                console.log("error creating feedback")
-                router.push('/');
-            }
-        }
-
-
-
     useEffect(() => {
-        if(callStatus === CallStatus.FINISHED){
-            if(type === "generate"){
-                router.push('/');
-            }
-            else{
-                handleGenerateFeedback(messages)
+        const requestId = callId.current;
+        if (callStatus !== CallStatus.FINISHED || saving.current || !requestId) return;
+
+        if (!messages.some(({role}) => role === "user")) {
+            toast.error(type === "generate"
+                ? "Complete and confirm the interview setup before ending the call."
+                : "Answer at least one interview question before ending the call.");
+            setCallStatus(CallStatus.INACTIVE);
+            return;
+        }
+
+        saving.current = true;
+        async function saveCall() {
+            try {
+                if (type === "generate") {
+                    const response = await fetch("/api/vapi/generate", {
+                        method: "POST",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({requestId, transcript: messages}),
+                    });
+                    const result = await response.json();
+                    if (response.ok && result.success) {
+                        toast.success("Interview saved.");
+                        router.push("/");
+                        router.refresh();
+                        return;
+                    }
+                    toast.error(result.message ?? "Could not save the interview.");
+                    setSaveFailed(response.status >= 500);
+                } else if (interviewId && userId) {
+                    const result = await createFeedback({interviewId, userId, transcript: messages});
+                    if (result.success && result.feedbackId) {
+                        router.push(`/interview/${interviewId}/feedback`);
+                        return;
+                    }
+                    toast.error(result.message ?? "Could not save the feedback.");
+                }
+            } catch {
+                toast.error("Could not save this call. Please try again.");
+                setSaveFailed(type === "generate");
+            } finally {
+                saving.current = false;
+                setCallStatus(CallStatus.INACTIVE);
             }
         }
 
-    }, [messages, callStatus, type, userId]);
+        void saveCall();
+    }, [callStatus, interviewId, messages, router, type, userId]);
 
     const handleCall = async () => {
+        const assistant = type === "generate" ? process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID : interviewer;
+        if (!process.env.NEXT_PUBLIC_VAPI_WEB_TOKEN || !assistant) {
+            toast.error("Voice calls are unavailable. Check the Vapi configuration.");
+            return;
+        }
+
         setCallStatus(CallStatus.CONNECTING);
+        failureStage.current = null;
+        callId.current = crypto.randomUUID();
+        connected.current = false;
+        setMessages([]);
+        setSaveFailed(false);
+        try {
+            const call = type === "generate"
+                ? await vapi.start(assistant)
+                : await vapi.start(assistant, {
+                    variableValues: {questions: questions?.map((question) => `-${question}`).join('\n') ?? ""},
+                });
+            if (call) return;
+        } catch (error) {
+            console.error("Failed to start the Vapi call", error);
+        }
 
-       if(type === 'generate'){
-           await vapi.start(process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!,{
-               variableValues:{
-                   username : userName,
-                   userid : userId,
-               }
-           })
-       }
-       else{
-            let formattedQuestions = "";
-            if(questions){
-                formattedQuestions = questions.map((question)=>
-                    `-${question}`).join('\n');
-                }
-
-            await vapi.start(interviewer,{
-                variableValues:{
-                    questions : formattedQuestions,
-                }
-            })
-
-
-       }
+        connected.current = false;
+        setCallStatus(CallStatus.INACTIVE);
+        toast.error(failureStage.current === "microphone-preflight"
+            ? "Allow microphone access and check that a microphone is connected."
+            : "The voice connection failed. Please try again.");
     }
 
-    const handleDisconnect = async () => {
+    const handleDisconnect = () => {
+        connected.current = false;
+        setIsSpeaking(false);
         setCallStatus(CallStatus.FINISHED);
-
-        vapi.stop()
-
+        void vapi.stop().catch((error) => console.error("Failed to stop the Vapi call", error));
     }
 
     const latestMessage = messages[messages.length - 1]?.content;
-    const isCallInactiveOrFinished = callStatus === CallStatus.INACTIVE || callStatus === CallStatus.FINISHED;
+    const callButtonLabel = {
+        [CallStatus.INACTIVE]: "Call",
+        [CallStatus.CONNECTING]: "Connecting…",
+        [CallStatus.ACTIVE]: "End",
+        [CallStatus.FINISHED]: "Saving…",
+    }[callStatus];
 
     return (
         <>
@@ -171,12 +216,12 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
             }
             <div className="w-full flex justify-center">
                 {callStatus !== 'ACTIVE' ? (
-                    <button className="realtive btn-call" onClick={handleCall}>
+                    <button className="relative btn-call" onClick={handleCall} disabled={callStatus !== CallStatus.INACTIVE}>
                         <span className={cn("absolute animate-ping rounded-full opacity-75",
                             callStatus!=='CONNECTING' && 'hidden')}/>
 
                         <span>
-                            {isCallInactiveOrFinished ? 'Call' : '. . .' }
+                            {callButtonLabel}
                         </span>
 
                     </button>
@@ -185,9 +230,12 @@ const Agent = ({userName, userId, type, interviewId, questions}: AgentProps) => 
                         End
                     </button>
                 )}
-
+                {saveFailed && callStatus === CallStatus.INACTIVE && (
+                    <button type="button" className="btn-secondary ml-3" onClick={() => setCallStatus(CallStatus.FINISHED)}>
+                        Retry saving
+                    </button>
+                )}
             </div>
-
         </>
     )
 }

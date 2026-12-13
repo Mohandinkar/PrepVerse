@@ -13,14 +13,16 @@ const Page = async ({params}:RouteParams) => {
     const {id} = await params;
 
     const user = await getCurrentUser();
+    if (!user) redirect("/sign-in");
     const interview = await getInterviewById(id);
 
     if(!interview) redirect("/");
 
     const feedback = await getFeedbackByInterviewId({
         interviewId:id,
-        userId:user?.id
+        userId:user.id
     })
+    if (!feedback) redirect(`/interview/${id}`);
 
     return (
         <section className="section-feedback">
@@ -93,7 +95,7 @@ const Page = async ({params}:RouteParams) => {
             </div>
 
             <div className="buttons">
-                <Button className="btn-secondary flex-1">
+                <Button asChild className="btn-secondary flex-1">
                     <Link href="/" className="flex w-full justify-center">
                         <p className="text-sm font-semibold text-primary-200 text-center">
                             Back to dashboard
@@ -101,7 +103,7 @@ const Page = async ({params}:RouteParams) => {
                     </Link>
                 </Button>
 
-                <Button className="btn-primary flex-1">
+                <Button asChild className="btn-primary flex-1">
                     <Link
                         href={`/interview/${id}`}
                         className="flex w-full justify-center"

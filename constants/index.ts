@@ -155,6 +155,8 @@ End the conversation on a polite and positive note.
   },
 };
 
+export const geminiInterviewModel = "gemini-3.6-flash";
+
 export const feedbackSchema = z.object({
   totalScore: z.number(),
   categoryScores: z.tuple([

@@ -7,13 +7,10 @@ import Link from "next/link";
 import DisplayTechIcons from "@/components/DisplayTechIcons";
 import {getFeedbackByInterviewId} from "@/lib/actions/general.action";
 
-const InterviewCard = async({id, userId, role, type, techstack, createdAt}:
+const InterviewCard = async({id, viewerId, role, type, techstack, createdAt}:
                        InterviewCardProps) => {
 
-    const feedback = userId && id ? await getFeedbackByInterviewId({
-        interviewId:id,
-        userId:userId
-    }) : null;
+    const feedback = id ? await getFeedbackByInterviewId({interviewId: id, userId: viewerId}) : null;
 
     //if type contains "mix" insensitive then standardized it to "Mixed" else type as it is
     const normalizedType = /mix/gi.test(type) ? "Mixed" : type;
@@ -39,7 +36,7 @@ const InterviewCard = async({id, userId, role, type, techstack, createdAt}:
 
                         <div className="flex flex-grow gap-2 items-center">
                             <Image src="/star.svg" alt="star" width={22} height={22} />
-                            <p>{feedback?.totalScore || "---"}/100</p>
+                            <p>{feedback?.totalScore ?? "---"}/100</p>
                         </div>
                     </div>
                     <p className="line-clamp-2 mt-5">
@@ -49,11 +46,11 @@ const InterviewCard = async({id, userId, role, type, techstack, createdAt}:
                 </div>
                 <div className="flex flex-row justify-between">
                     <DisplayTechIcons techStack={techstack}/>
-                    <Button className="btn-primary">
+                    <Button asChild className="btn-primary">
                         <Link href={
                             feedback ? `/interview/${id}/feedback` : `/interview/${id}`
                         }>
-                            {feedback ? "Check Feedback" : "view Interview"}
+                            {feedback ? "Check Feedback" : "View Interview"}
                         </Link>
                     </Button>
                 </div>
